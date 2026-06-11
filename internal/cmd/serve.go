@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oguzhankalelioglu/beacon/internal/alerter"
 	"github.com/oguzhankalelioglu/beacon/internal/server"
 	"github.com/oguzhankalelioglu/beacon/internal/store"
 	"github.com/spf13/cobra"
@@ -19,6 +20,7 @@ var (
 	serveInterval    int
 	serveRunOnce     bool
 	serveRunOnceJSON bool
+	serveWebhook     string
 )
 
 var serveCmd = &cobra.Command{
@@ -45,6 +47,10 @@ Examples:
 		srv := server.New(db, serveAddr, time.Duration(serveInterval)*time.Second)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		if serveWebhook != "" {
+			srv.SetAlerter(alerter.New(db, serveWebhook))
+			fmt.Printf("📣 webhook alerter enabled: %s\n", serveWebhook)
+		}
 		srv.Start(ctx)
 
 		httpSrv := &http.Server{
@@ -74,6 +80,7 @@ Examples:
 func init() {
 	serveCmd.Flags().StringVar(&serveAddr, "addr", ":8080", "HTTP listen address")
 	serveCmd.Flags().IntVar(&serveInterval, "interval", 30, "check interval in seconds")
+	serveCmd.Flags().StringVar(&serveWebhook, "webhook", "", "POST state-transition webhooks to this URL")
 	_ = store.Open // referenced for build tag stability
 	rootCmd.AddCommand(serveCmd)
 }

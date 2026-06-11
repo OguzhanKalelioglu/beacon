@@ -21,9 +21,16 @@ type Server struct {
 	store    *store.Store
 	addr     string
 	interval time.Duration
+	alerter  Alerter
 
 	mu     sync.RWMutex
 	status map[int64]liveStatus // keyed by monitor id
+}
+
+// Alerter is implemented by anything that wants to observe
+// monitoring results (e.g. the webhook alerter).
+type Alerter interface {
+	Observe(ctx context.Context, id int64, name, target, status, errMsg string)
 }
 
 type liveStatus struct {
@@ -50,6 +57,9 @@ func New(db *store.Store, addr string, interval time.Duration) *Server {
 		status:   make(map[int64]liveStatus),
 	}
 }
+
+// SetAlerter wires an Alerter that will be invoked on every check.
+func (s *Server) SetAlerter(a Alerter) { s.alerter = a }
 
 // Start runs the monitoring loop in a goroutine and returns
 // immediately. Cancel ctx to stop.
@@ -95,6 +105,9 @@ func (s *Server) runAll(ctx context.Context) {
 		}
 		s.mu.Unlock()
 		_ = s.store.RecordCheck(m.ID, string(res.Status), res.Code, res.ResponseMs, res.Error)
+		if s.alerter != nil {
+			s.alerter.Observe(ctx, m.ID, m.Name, m.Target, string(res.Status), res.Error)
+		}
 	}
 }
 
