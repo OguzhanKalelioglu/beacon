@@ -1,0 +1,44 @@
+# Binaries
+beacon
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+*.out
+
+# Build artifacts
+dist/
+build/
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Beacon data
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+data/
+config.json
+
+# Logs
+*.log
+logs/
+
+# Environment
+.env
+.env.local
