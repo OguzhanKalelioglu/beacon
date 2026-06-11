@@ -1,0 +1,27 @@
+[Unit]
+Description=beacon uptime monitor
+Documentation=https://github.com/OguzhanKalelioglu/beacon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openclaw
+Group=openclaw
+WorkingDirectory=/home/openclaw
+ExecStart=/usr/local/bin/beacon serve --addr 127.0.0.1:8080 --interval 30
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/beacon.log
+StandardError=append:/var/log/beacon.log
+
+# Sandbox a bit
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

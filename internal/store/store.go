@@ -169,6 +169,63 @@ func (s *Store) LatestCheck(monitorID int64) (status string, responseMs int64, e
 	return
 }
 
+// SparkPoint is a single point in a sparkline.
+type SparkPoint struct {
+	CheckedAt  time.Time
+	ResponseMs int64
+	Status     string
+}
+
+// LatestChecks returns the most recent n checks for a monitor,
+// oldest first (so they read left-to-right on a sparkline).
+func (s *Store) LatestChecks(monitorID int64, n int) ([]SparkPoint, error) {
+	if n <= 0 {
+		n = 30
+	}
+	rows, err := s.db.Query(
+		`SELECT status, COALESCE(response_ms, 0), checked_at
+		 FROM checks WHERE monitor_id = ?
+		 ORDER BY checked_at DESC LIMIT ?`, monitorID, n,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SparkPoint
+	for rows.Next() {
+		var p SparkPoint
+		var ts string
+		if err := rows.Scan(&p.Status, &p.ResponseMs, &ts); err != nil {
+			return nil, err
+		}
+		p.CheckedAt, _ = time.Parse(time.RFC3339, ts)
+		out = append(out, p)
+	}
+	// reverse to oldest-first
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
+// UptimePct returns the percentage (0..100) of "up" checks in the
+// last n checks for a monitor. Returns -1 if there are no checks.
+func (s *Store) UptimePct(monitorID int64, n int) float64 {
+	if n <= 0 {
+		n = 100
+	}
+	var total, up int
+	err := s.db.QueryRow(
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'up' THEN 1 ELSE 0 END), 0)
+		 FROM (SELECT status FROM checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT ?)`,
+		monitorID, n,
+	).Scan(&total, &up)
+	if err != nil || total == 0 {
+		return -1
+	}
+	return float64(up) * 100 / float64(total)
+}
+
 func boolToInt(b bool) int {
 	if b {
 		return 1
