@@ -14,27 +14,48 @@ import (
 var (
 	checkJSON    bool
 	checkTimeout int
+	checkType    string
 )
 
 var checkCmd = &cobra.Command{
-	Use:   "check <url>",
-	Short: "Run a one-shot HTTP health check against a URL",
-	Long: `Check performs a single HTTP/HTTPS request against the given URL and
-reports the status code, response time, and up/down state.
+	Use:   "check <target>",
+	Short: "Run a one-shot health check against a target",
+	Long: `Check performs a single health check against the given target and
+reports status, latency and up/down state.
+
+Supported types:
+  http  <url>             HTTP/HTTPS GET (default)
+  tcp   <host:port>       TCP dial
+  icmp  <host>            ICMP echo (ping)
 
 Examples:
   beacon check https://example.com
-  beacon check https://api.example.com/health --timeout 5
-  beacon check https://example.com --json`,
+  beacon check example.com:443 --type tcp
+  beacon check 1.1.1.1 --type icmp
+  beacon check https://api.example.com --type http --json`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		target := args[0]
-		c := checker.NewHTTPChecker()
-		c.Timeout = time.Duration(checkTimeout) * time.Second
-		c.Client.Timeout = c.Timeout
-
 		ctx := context.Background()
-		result := c.Check(ctx, target)
+
+		var result checker.Result
+		switch checkType {
+		case "http":
+			c := checker.NewHTTPChecker()
+			c.Timeout = time.Duration(checkTimeout) * time.Second
+			c.Client.Timeout = c.Timeout
+			result = c.Check(ctx, target)
+		case "tcp":
+			c := checker.NewTCPChecker()
+			c.Timeout = time.Duration(checkTimeout) * time.Second
+			result = c.Check(ctx, target)
+		case "icmp":
+			c := checker.NewICMPChecker()
+			c.Timeout = time.Duration(checkTimeout) * time.Second
+			result = c.Check(ctx, target)
+		default:
+			return fmt.Errorf("unknown check type %q (expected http, tcp, icmp)", checkType)
+		}
 
 		if checkJSON {
 			enc := json.NewEncoder(os.Stdout)
@@ -48,7 +69,7 @@ Examples:
 			emoji = "🔴"
 			statusText = "DOWN"
 		}
-		fmt.Printf("%s %s  %s\n", emoji, statusText, result.Target)
+		fmt.Printf("%s %s  %s  (%s)\n", emoji, statusText, result.Target, checkType)
 		if result.Code > 0 {
 			fmt.Printf("   status_code : %d\n", result.Code)
 		}
@@ -68,5 +89,6 @@ Examples:
 func init() {
 	checkCmd.Flags().BoolVar(&checkJSON, "json", false, "output result as JSON")
 	checkCmd.Flags().IntVar(&checkTimeout, "timeout", 10, "request timeout in seconds")
+	checkCmd.Flags().StringVar(&checkType, "type", "http", "check type: http | tcp | icmp")
 	rootCmd.AddCommand(checkCmd)
 }
