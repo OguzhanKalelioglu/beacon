@@ -1,161 +1,158 @@
-# 🔦 beacon
+# beacon 🚦
 
-**Zero-config, self-hosted uptime monitor in a single Go binary.**
+A zero-config, single-binary, self-hosted uptime monitor written in Go.
 
-For IT professionals, DevOps, SREs, sysadmins who monitor their own infrastructure
-but don't want a 200MB Docker stack with PostgreSQL.
+beacon watches your HTTP endpoints, TCP ports and ICMP targets,
+records every result in SQLite, and exposes a clean HTML status page
+plus a JSON API. State transitions can be forwarded to a webhook
+(Telegram, Slack, Discord, or anything that accepts POST JSON).
 
 ```
-$ ./beacon start
-[INFO]  No config found, entering discovery mode
-[SCAN]  Probing local ports...
-[FOUND] http://localhost:3000 (Postiz backend)  → monitoring ✓
-[FOUND] http://localhost:4200 (Postiz frontend) → monitoring ✓
-[INFO]  Status page: http://localhost:7777
+$ beacon add api https://api.example.com/health
+✅ added monitor #1  api → https://api.example.com/health (http, every 60s)
+
+$ beacon add db db.internal:5432 --type tcp --interval 30
+✅ added monitor #2  db → db.internal:5432 (tcp, every 30s)
+
+$ beacon serve --addr :8080
+🚦 beacon serving on http://:8080/status  (interval 30s)
+🟢 12:04:00 api  (http)  49ms code=200
+🟢 12:04:00 db   (tcp)   12ms
 ```
-
-A status page your customers can actually see, automatically generated from
-whatever's running on your machine.
-
----
-
-## Why beacon?
-
-| Tool | Setup | RAM | Config | Cost |
-|------|-------|-----|--------|------|
-| Uptime Kuma | Docker + Node + DB | 80-200MB | YAML/UI | Free (self-host) |
-| Gatus | Docker + YAML | 50-100MB | YAML | Free |
-| UptimeRobot | Cloud | — | UI | $7+/month |
-| **beacon** | **Single binary, 30s** | **<10MB** | **Zero-config + discovery** | **Free** |
-
----
 
 ## Features
 
-- ✅ HTTP/HTTPS endpoint monitoring (status code, response time, body keyword check)
-- ✅ TCP port check
-- ✅ ICMP ping (cross-platform)
-- ✅ **Local network auto-discovery** — finds services on common ports automatically
-- ✅ **Threshold-based alerting** — 3 consecutive failures = alert (not every spick)
-- ✅ Telegram, Slack, Discord, generic webhook
-- ✅ Built-in status page (vanilla HTML + Alpine.js, no framework)
-- ✅ SQLite storage (max 5MB, embedded)
-- ✅ Single binary, zero external dependencies
-- ✅ Cross-platform (Linux, macOS, Windows, FreeBSD)
-- ✅ MIT licensed
+- **Single static binary**, no CGo, no runtime dependencies. ~17 MB.
+- **Three check types**: HTTP/HTTPS, TCP dial, ICMP ping (`exec: ping`).
+- **SQLite store** (modernc.org/sqlite) for monitors and history.
+- **Built-in status page** at `/status` with up/down/never/total
+  summary pills and per-monitor rows.
+- **JSON API** at `/api/monitors` and `/api/health`.
+- **Webhook alerter** fires on every up→down and down→up transition.
+- **Auto-discovery**: parallel TCP port scanner with banner grab.
+- **Graceful shutdown** on SIGINT/SIGTERM.
+- **Works as a systemd service** (or just `nohup beacon serve`).
 
----
+## Install
+
+```bash
+# from source (Go 1.22+)
+go install github.com/oguzhankalelioglu/beacon/cmd/beacon@latest
+
+# or grab a release binary
+curl -L https://github.com/oguzhankalelioglu/beacon/releases/latest/download/beacon-linux-amd64 \
+  -o /usr/local/bin/beacon && chmod +x /usr/local/bin/beacon
+```
 
 ## Quick start
 
 ```bash
-# Download (Linux x86_64)
-curl -sL https://github.com/oguzhankalelioglu/beacon/releases/latest/download/beacon-linux-amd64.tar.gz | tar xz
-./beacon-linux-amd64 start
+# 1. add some monitors
+beacon add api    https://api.example.com/health
+beacon add web    https://example.com
+beacon add db     db.internal:5432 --type tcp
+beacon add dns    1.1.1.1 --type icmp
 
-# Or build from source
-go install github.com/oguzhankalelioglu/beacon/cmd/beacon@latest
-beacon start
+# 2. one-shot check
+beacon check https://example.com
+
+# 3. list and inspect
+beacon list
+beacon status
+
+# 4. start the daemon + status page
+beacon serve --addr :8080 --interval 30
+# open http://localhost:8080/status
 ```
 
-The first run will:
+## Subcommands
 
-1. Scan your local ports
-2. Detect running services (Postiz, databases, web servers, etc.)
-3. Start monitoring them every 30s
-4. Serve a status page at `http://localhost:7777`
-5. Save state to `~/.beacon/data.db`
-
----
-
-## CLI
-
-```
-beacon start              # start monitoring daemon
-beacon add <url>          # add a custom monitor
-beacon remove <id>        # remove a monitor
-beacon list               # show all monitors and their state
-beacon status             # show current state of all monitors
-beacon discover           # re-scan local ports and add new services
-beacon version            # print version
-```
-
----
+| command   | what it does                                            |
+| --------- | ------------------------------------------------------- |
+| `add`     | register a new monitor (name, target, --type, --interval) |
+| `remove`  | delete a monitor by id or name                          |
+| `list`    | show all monitors with their last check                 |
+| `status`  | show up/down/never/total summary                        |
+| `check`   | one-shot check (http, tcp or icmp)                      |
+| `discover`| parallel TCP port scan, optional --add to register      |
+| `start`   | run the monitoring loop (no HTTP)                       |
+| `serve`   | run the monitoring loop + HTTP status page              |
 
 ## Configuration
 
-Beacon works without config. Optional config file at `~/.beacon/config.json`:
+beacon reads everything from a single SQLite file at
+`~/.beacon/beacon.db`. There is no config file. Override the path
+with `$BEACON_DB` if you ever need to.
+
+## Webhook alerter
+
+```bash
+beacon serve --webhook https://your-webhook.example.com/beacon
+```
+
+The webhook receives POST JSON like:
 
 ```json
 {
-  "interval": "30s",
-  "failure_threshold": 3,
-  "webhook_url": "https://hooks.slack.com/services/...",
-  "webhook_type": "slack",
-  "admin_listen": ":7777",
-  "monitors": [
-    {
-      "name": "Production API",
-      "url": "https://api.example.com/health",
-      "method": "GET",
-      "expected_status": 200,
-      "interval": "30s"
-    }
-  ]
+  "monitor":  "api",
+  "target":   "https://api.example.com/health",
+  "from":     "up",
+  "to":       "down",
+  "error":    "dial tcp: i/o timeout",
+  "event":    "transition",
+  "observed": "2026-06-11T09:04:00Z"
 }
 ```
 
----
+The first observation for a monitor is always treated as the
+baseline — it does not trigger a webhook. Only true state
+transitions fire.
 
-## Status page
+## Auto-discovery
 
-Beacon serves a clean, embeddable status page at `http://localhost:7777`:
-
-```
-● CodaDNS API                12ms   99.98% uptime   All systems operational
-● Postiz Backend             18ms   99.92% uptime   All systems operational
-● Postiz Frontend            89ms   99.88% uptime   All systems operational
-● DNS Resolver                4ms   100.00% uptime  All systems operational
+```bash
+beacon discover 192.168.1.1 --ports 22,80,443,5432,6379
+beacon discover 10.0.0.5 --add --interval 30
 ```
 
-Each row shows:
+Parallel connect scan (100 workers by default), IPv4-first with
+dual-stack fallback, best-effort banner grab on every open port.
+With `--add` it registers every open port as a TCP monitor.
 
-- 90-day uptime percentage
-- Response time (p50)
-- Last 24h status timeline
-- Recent incidents
+## Running as a systemd service
 
----
+```ini
+# /etc/systemd/system/beacon.service
+[Unit]
+Description=beacon uptime monitor
+After=network-online.target
 
-## Architecture
+[Service]
+Type=simple
+User=beacon
+ExecStart=/usr/local/bin/beacon serve --addr :8080 --interval 30
+Restart=always
+RestartSec=5
 
-```
-beacon/
-├── cmd/beacon/           # main entry + CLI
-├── internal/
-│   ├── monitor/          # HTTP, TCP, ICMP checkers
-│   ├── discovery/        # local port scanner
-│   ├── storage/          # SQLite layer
-│   ├── alerter/          # webhook dispatchers
-│   └── web/              # status page server
-├── web/                  # embedded HTML/CSS/JS
-├── docs/                 # additional documentation
-└── install.sh            # curl-pipe-bash installer
+[Install]
+WantedBy=multi-user.target
 ```
 
----
+```bash
+sudo useradd -r -s /usr/sbin/nologin beacon
+sudo systemctl daemon-reload
+sudo systemctl enable --now beacon
+```
 
-## Roadmap
+## HTTP API
 
-- **v0.1** — HTTP checker, SQLite, basic CLI
-- **v0.2** — TCP + ICMP checkers
-- **v0.3** — Auto-discovery (port scan)
-- **v0.4** — Built-in status page
-- **v0.5** — Webhook alerting (Telegram, Slack, Discord)
-- **v1.0** — Polish, documentation, GitHub release
-
----
+| endpoint            | method | response                          |
+| ------------------- | ------ | --------------------------------- |
+| `/`                 | GET    | 302 → `/status`                   |
+| `/status`           | GET    | HTML status page (15 s auto-refresh) |
+| `/api/monitors`     | GET    | JSON list with live state         |
+| `/api/health`       | GET    | `{"status":"ok"}` liveness probe  |
 
 ## License
 
-MIT © [Oğuzhan Kalelioğlu](https://github.com/oguzhankalelioglu)
+MIT
